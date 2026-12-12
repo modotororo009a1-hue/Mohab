@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14532d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>مهاب MAHAB</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,Tahoma,sans-serif}
+body{margin:0 auto;max-width:520px;padding:16px;background:#fff;color:#111;color-scheme:light}
+h1,h2{color:#14532d;margin:8px 0}
+button,input,select,textarea{font-size:16px;border-radius:10px;padding:12px;border:1px solid #cbd5ce;background:#fff;color:#111}
+button{background:#14532d;color:#fff;border-color:#14532d;font-weight:700}
+.o{background:#fff;color:#14532d}
+input,select,textarea,.w{width:100%;margin:5px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.grid button{padding:22px 6px}
+.box{border:2px solid #14532d;border-radius:14px;padding:12px;margin:10px 0;line-height:1.8}
+.s{border-bottom:1px solid #e5e7eb;padding:10px 0}
+.row{display:flex;gap:6px;margin-top:6px}.row>*{flex:1;min-width:0}
+#msg{position:fixed;top:8px;left:8px;right:8px;background:#b91c1c;color:#fff;padding:14px;border-radius:12px;display:none}
+</style>
+</head>
+<body>
+<main id="app">جارٍ التحميل...</main>
+<div id="msg" role="alert"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://aqdbgwgmabliwjyvldhc.supabase.co','sb_publishable_kBbm3WKokicwNuuIojLXEA_o0XTpSfR');
+const G=['الأول','الثاني','الثالث','الرابع','الخامس','السادس'];
+const ST={present:['حاضر','#16a34a'],late:['متأخر','#b45309'],absent:['غائب','#b91c1c']};
+const PAGES={teachers:'المعلمات والمدرسون',fees:'اشتراكات الطلبة',costs:'المصاريف'};
+const iso=()=>{const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')};
+const app=document.getElementById('app'),msg=document.getElementById('msg');
+let user,role,students=[],att={},items=[],page='',grade=0,feeGrade=1,day=iso(),timer;
+const toast=t=>{msg.textContent=t;msg.style.display='block';clearTimeout(timer);timer=setTimeout(()=>msg.style.display='none',6000)};
+const el=(tag,text,props={},parent=app)=>{const e=Object.assign(document.createElement(tag),props);if(text)e.textContent=text;parent.appendChild(e);return e};
+const num=v=>Math.max(0,Number(v)||0);
+const of=k=>items.filter(i=>i.kind===k);
+const get=id=>items.find(i=>i.id===id)?.data;
+async function run(q){const {error}=await q;if(error)toast('تعذر الحفظ: '+error.message);else await load()}
+const put=(id,kind,data)=>run(db.from('items').upsert({id,kind,data}));
+const del=(table,id)=>confirm('هل تريد الحذف؟')&&run(db.from(table).delete().eq('id',id));
+
+async function load(){
+  if(!user)return;
+  const boss=db.from('profiles').select('role').eq('id',user.id).single();
+  const res=await Promise.all([boss,
+    db.from('students').select('*').order('name'),
+    db.from('attendance').select('student_id,status').eq('day',day),
+    db.from('items').select('*').neq('kind','tatt'),
+    db.from('items').select('*').eq('kind','tatt').like('id','%'+iso())]);
+  const bad=res.find(r=>r.error);
+  if(bad)toast('خطأ: '+bad.error.message);
+  role=res[0].data?.role;students=res[1].data||[];
+  att=Object.fromEntries((res[2].data||[]).map(a=>[a.student_id,a.status]));
+  items=[...(res[3].data||[]),...(res[4].data||[])];
+  // لا نعيد الرسم أثناء الكتابة حتى لا يضيع النص
+  if(!['INPUT','TEXTAREA'].includes(document.activeElement.tagName))render();
+}
+function marks(parent,current,save){
+  const r=el('div','',{className:'row'},parent);
+  Object.entries(ST).forEach(([k,[label,c]])=>{
+    el('button',label,{onclick:()=>save(k)},r).style.cssText=`border-color:${c};background:${current===k?c:'#fff'};color:${current===k?'#fff':c}`;
+  });
+}
+function login(){
+  app.textContent='';
+  el('h1','مهاب MAHAB');
+  const e=el('input','',{type:'email',placeholder:'البريد الإلكتروني'}),p=el('input','',{type:'password',placeholder:'كلمة المرور'});
+  el('button','تسجيل الدخول',{className:'w',onclick:async()=>{
+    const {error}=await db.auth.signInWithPassword({email:e.value.trim(),password:p.value});
+    if(error)toast('البريد أو كلمة المرور غير صحيحة، أو لا يوجد إنترنت');
+  }});
+}
+const back=()=>el('button','رجوع',{className:'o',onclick:()=>{page='';grade=0;day=iso();load();render()}});
+function render(){
+  if(!user)return login();
+  app.textContent='';
+  if(grade)return gradePage();
+  if(page)return ({teachers,fees,costs})[page]();
+  el('h1','مهاب MAHAB');
+  const n=k=>Object.values(att).filter(v=>v===k).length;
+  const b=el('div','',{className:'box'});
+  el('div','إجمالي الطلاب: '+students.length,{},b);
+  el('div',`اليوم: حاضر ${n('present')}، متأخر ${n('late')}، غائب ${n('absent')}`,{},b);
+  students.filter(s=>att[s.id]==='absent').forEach(s=>el('div',`غائب: ${s.name} (الصف ${G[s.grade-1]})`,{},b).style.color='#b91c1c');
+  const g=el('div','',{className:'grid'});
+  G.forEach((name,i)=>el('button',`الصف ${name} (${students.filter(s=>s.grade===i+1).length})`,{onclick:()=>{grade=i+1;render()}},g));
+  if(['director','admin'].includes(role))Object.entries(PAGES).forEach(([k,t])=>el('button',t,{onclick:()=>{page=k;render()}},g));
+  el('button','تسجيل الخروج',{className:'o w',onclick:()=>db.auth.signOut()});
+}
+function gradePage(){
+  back();el('h2','الصف '+G[grade-1]);
+  el('input','',{type:'date',value:day,max:iso(),onchange:e=>{day=e.target.value||iso();e.target.blur();load()}});
+  if(['director','admin'].includes(role)){
+    const t=el('textarea','',{rows:4,placeholder:'أسماء الطلاب، كل طالب في سطر'});
+    el('button','إضافة الطلاب',{className:'w',onclick:()=>{
+      const list=t.value.split('\n').map(x=>x.trim()).filter(Boolean).map(name=>({name,grade}));
+      if(list.length)run(db.from('students').insert(list));
+    }});
+  }
+  students.filter(s=>s.grade===grade).forEach((s,i)=>{
+    const c=el('div','',{className:'s'});
+    el('b',`${i+1}. ${s.name}`,{},c);
+    marks(c,att[s.id],k=>run(db.from('attendance').upsert({student_id:s.id,day,status:k})));
+    if(['director','admin'].includes(role))el('button','حذف',{className:'o',onclick:()=>del('students',s.id)},c).style.marginTop='6px';
+  });
+}
+function teachers(){
+  back();el('h2',PAGES.teachers);
+  const n=el('input','',{placeholder:'الاسم'}),p=el('input','',{placeholder:'الهاتف',type:'tel'}),s=el('input','',{placeholder:'التخصص'});
+  el('button','إضافة',{className:'w',onclick:()=>n.value.trim()&&put(crypto.randomUUID(),'teacher',{name:n.value.trim(),phone:p.value,spec:s.value})});
+  of('teacher').forEach(t=>{
+    const c=el('div','',{className:'s'}),id=`tatt_${t.id}_${iso()}`;
+    el('b',t.data.name,{},c);el('div',[t.data.spec,t.data.phone].filter(Boolean).join(' - '),{},c);
+    marks(c,get(id)?.status,k=>put(id,'tatt',{status:k}));
+    el('button','حذف',{className:'o',onclick:()=>del('items',t.id)},c).style.marginTop='6px';
+  });
+}
+function fees(){
+  back();el('h2',PAGES.fees);
+  const sel=el('select','',{onchange:e=>{feeGrade=+e.target.value;e.target.blur();render()}});
+  G.forEach((g,i)=>el('option','الصف '+g,{value:i+1},sel));sel.value=feeGrade;
+  const fid='fee_'+feeGrade,fee=get(fid)?.amount||0;
+  el('input','',{type:'number',placeholder:'قيمة الاشتراك لهذا الصف',value:fee||'',onchange:e=>{e.target.blur();put(fid,'fee',{amount:num(e.target.value)})}});
+  students.filter(s=>s.grade===feeGrade).forEach(s=>{
+    const id='pay_'+s.id,paid=get(id)?.total||0,c=el('div','',{className:'s'});
+    el('b',s.name,{},c);
+    el('div',`${!paid?'غير مدفوع':fee&&paid>=fee?'مدفوع':'مدفوع جزئيًا'} — دفع ${paid}، المتبقي ${Math.max(0,fee-paid)}`,{},c);
+    const r=el('div','',{className:'row'},c),i=el('input','',{type:'number',placeholder:'دفعة جديدة'},r);
+    el('button','تسجيل',{onclick:()=>num(i.value)&&put(id,'pay',{total:paid+num(i.value),date:iso()})},r);
+    if(paid)el('button','تصفير',{className:'o',onclick:()=>del('items',id)},r);
+  });
+}
+function costs(){
+  back();el('h2',PAGES.costs);
+  const t=el('input','',{placeholder:'نوع المصروف'}),a=el('input','',{type:'number',placeholder:'المبلغ'});
+  el('button','إضافة مصروف',{className:'w',onclick:()=>t.value.trim()&&num(a.value)&&put(crypto.randomUUID(),'cost',{title:t.value.trim(),amount:num(a.value),date:iso()})});
+  el('div','الإجمالي: '+of('cost').reduce((x,c)=>x+c.data.amount,0),{className:'box'});
+  of('cost').forEach(k=>{
+    const c=el('div',`${k.data.title}: ${k.data.amount} — ${k.data.date}`,{className:'s'});
+    el('button','حذف',{className:'o',onclick:()=>del('items',k.id)},c).style.marginRight='8px';
+  });
+}
+let channel;
+db.auth.onAuthStateChange((_e,session)=>setTimeout(()=>{
+  const next=session?.user;
+  if(next&&next.id===user?.id)return;
+  user=next;
+  if(channel){db.removeChannel(channel);channel=null}
+  if(!user){students=[];items=[];att={};page='';grade=0;return render()}
+  app.textContent='جارٍ التحميل...';
+  channel=db.channel('sync')
+    .on('postgres_changes',{event:'*',schema:'public',table:'attendance'},async p=>{
+      await load();
+      const s=students.find(x=>x.id===p.new?.student_id);
+      if(s&&p.new.status==='absent'){toast('طالب غائب: '+s.name);navigator.vibrate?.(300)}
+    })
+    .on('postgres_changes',{event:'*',schema:'public',table:'students'},load)
+    .on('postgres_changes',{event:'*',schema:'public',table:'items'},load)
+    .subscribe();
+  load();
+},0));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+</script>
+</body>
+</html>
